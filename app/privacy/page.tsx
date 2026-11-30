@@ -33,7 +33,7 @@ export default function PrivacyPage() {
     <main className="min-h-screen bg-[linear-gradient(180deg,_#fff8e5_0%,_#f1e3c6_48%,_#d6ebf5_100%)] px-6 py-14 text-[#4a3c31] sm:px-8">
       <article className="mx-auto max-w-4xl rounded-[2rem] border border-white/65 bg-white/55 px-6 py-9 shadow-[0_24px_90px_rgba(88,110,124,0.14)] backdrop-blur sm:px-10">
         <p className="text-sm font-semibold uppercase tracking-[0.22em] text-[#8a786d]">
-          Last updated: June 22, 2026
+          Last updated: November 30, 2026
         </p>
         <h1 className="mt-4 text-4xl font-semibold text-[#4a3c31] sm:text-5xl">
           Privacy Policy
@@ -55,6 +55,26 @@ export default function PrivacyPage() {
               </ul>
             </section>
           ))}
+
+          <section>
+            <h2 className="text-2xl font-semibold text-[#4a3c31]">Optional marketing emails</h2>
+            <p className="mt-3 text-base leading-8 text-[#5f5147]">
+              If you opt in, Until Tomorrow may email you occasional memory inspiration,
+              seasonal reminders, and product updates. You can use Until Tomorrow without
+              subscribing. We use your account email to deliver these messages and keep a
+              record of your choice, including when and where it was made and which consent
+              wording you saw.
+            </p>
+            <p className="mt-3 text-base leading-8 text-[#5f5147]">
+              You can withdraw your consent at any time in your account menu or through the
+              unsubscribe link in a marketing email. We use an email delivery provider,
+              Resend, to deliver marketing messages and manage delivery and unsubscribe
+              preferences. We use suppression information to avoid sending marketing messages
+              to addresses that have unsubscribed or cannot receive email. Your marketing
+              preference is separate from service messages such as sign-in links, capsule
+              unlock notifications, and gift notifications.
+            </p>
+          </section>
 
           <section>
             <h2 className="text-2xl font-semibold text-[#4a3c31]">Your Memories</h2>

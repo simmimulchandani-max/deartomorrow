@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 import { trackEvent } from "@/lib/analytics";
+import { MARKETING_CONSENT_PATH, MARKETING_CONSENT_VERSION, MARKETING_CONSENT_WORDING } from "@/lib/marketingConsent";
 import { clearMagicLinkResult, getMagicLinkResult, getSupabaseClient } from "@/lib/supabaseClient";
 import { creationDestination, isEmailRateLimit, MAGIC_LINK_COOLDOWN_MS, type CreationType } from "@/lib/magicLink";
 
@@ -114,6 +115,8 @@ export default function Home() {
   const supabase = useMemo(() => getSupabaseClient(), []);
   const emailInputRef = useRef<HTMLInputElement>(null);
   const [email, setEmail] = useState("");
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
+  const [marketingNotice, setMarketingNotice] = useState("");
   const requestInFlight = useRef(false);
   const focusEmailAfterChange = useRef(false);
   const [now, setNow] = useState(Date.now);
@@ -169,8 +172,16 @@ export default function Home() {
         setLinkError(result.error === "expired"
           ? "This sign-in link has expired or may already have been used. Request a fresh link below."
           : "This sign-in link is invalid or has already been used. Request a fresh link below.");
-      } else if (result.destination) {
-        router.replace(result.destination);
+      } else {
+        if (result.signup && data.session) {
+          void fetch(MARKETING_CONSENT_PATH, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session.access_token}` },
+            body: JSON.stringify({ action: "complete-signup" }),
+            keepalive: true,
+          }).catch(() => {});
+        }
+        if (result.destination) router.replace(result.destination);
       }
     });
 
@@ -197,6 +208,7 @@ export default function Home() {
     setIsResending(isResend);
     setErrorMessage("");
     setWasResent(false);
+    setMarketingNotice("");
 
     if (!isResend) {
       trackEvent(creationType === "capsule" ? "homepage_create_capsule_clicked" : "homepage_create_memory_clicked", {
@@ -226,6 +238,18 @@ export default function Home() {
 
       if (error) throw error;
       startCooldown();
+      const intent = marketingOptIn
+        ? { action: "signup-intent", email: address, version: MARKETING_CONSENT_VERSION }
+        : { action: "clear-intent" };
+      const saved = await fetch(MARKETING_CONSENT_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(intent),
+        signal: AbortSignal.timeout(2000),
+      }).then((response) => response.ok, () => false);
+      if (!saved && marketingOptIn) {
+        setMarketingNotice("You can finish signing in and set email preferences from your account menu.");
+      }
       setSentRequest({ email: address, creationType });
       setWasResent(isResend);
     } catch (error) {
@@ -260,6 +284,8 @@ export default function Home() {
   function changeEmail() {
     if (requestInFlight.current || !sentRequest) return;
     setPreferCapsule(sentRequest.creationType === "capsule");
+    setMarketingOptIn(false);
+    setMarketingNotice("");
     focusEmailAfterChange.current = true;
     setSentRequest(null);
     setErrorMessage("");
@@ -333,6 +359,10 @@ export default function Home() {
                       Change email address
                     </button>
                   </div>
+                  {marketingOptIn && !marketingNotice ? (
+                    <p className="mt-2 text-xs text-[#6f625d]">To save your marketing choice at signup, open the link in this browser. You can also opt in from your account menu.</p>
+                  ) : null}
+                  {marketingNotice ? <p role="status" className="mt-2 text-sm text-[#6f625d]">{marketingNotice}</p> : null}
                   {cooldownActive ? <p className="text-xs text-[#6f625d]">Resend available in {remainingSeconds}s.</p> : null}
                   {isResending ? <p className="sr-only" role="status">Requesting a new link.</p> : null}
                   {errorMessage ? <p className="mt-2 text-sm text-[#9b4d3a]" role="alert">{errorMessage}</p> : null}
@@ -378,6 +408,16 @@ export default function Home() {
                   <p id="sign-in-note" className="mt-2.5 text-center text-xs leading-5 text-[#75675d]">
                     We&apos;ll email you a secure sign-in link. No password needed.
                   </p>
+                  <label className="mt-3 flex items-start gap-2 text-left text-xs leading-5 text-[#6f625d]">
+                    <input
+                      type="checkbox"
+                      checked={marketingOptIn}
+                      disabled={isSubmitting}
+                      onChange={(event) => setMarketingOptIn(event.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[#7d5142]"
+                    />
+                    <span>{MARKETING_CONSENT_WORDING}</span>
+                  </label>
                   {cooldownActive ? <p className="mt-1 text-xs text-[#6f625d]">Try this address again in {remainingSeconds}s.</p> : null}
                   {errorMessage ? (
                     <p className="mt-2 text-center text-sm text-[#9b4d3a]" role="alert">

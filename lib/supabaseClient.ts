@@ -11,6 +11,7 @@ import {
 type MagicLinkResult = {
   destination: CreationDestination | null;
   error: MagicLinkError | null;
+  signup?: boolean;
 };
 
 let supabaseClient: SupabaseClient | null = null;
@@ -72,7 +73,7 @@ async function resolveMagicLink(
     }
 
     trackMagicLinkCompletion(type, token, session);
-    return { destination, error: null };
+    return { destination, error: null, signup: type === "signup" || type === "email" };
   } catch {
     return { destination, error: "invalid" };
   }

@@ -6,6 +6,7 @@ import type { User } from "@supabase/supabase-js";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { getSupabaseClient } from "@/lib/supabaseClient";
+import MarketingEmailPreference from "./MarketingEmailPreference";
 
 const FEEDBACK_RATINGS = ["🙂", "😐", "😡"] as const;
 
@@ -313,6 +314,7 @@ export default function SiteHeader() {
                   >
                     Send feedback
                   </Link>
+                  <MarketingEmailPreference key={user.id} userId={user.id} />
                   <button
                     type="button"
                     onClick={handleLogout}
