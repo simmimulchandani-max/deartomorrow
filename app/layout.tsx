@@ -1,17 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { Dancing_Script, Inter, Merriweather } from "next/font/google";
-import Script from "next/script";
+import { Dancing_Script, Inter } from "next/font/google";
+import { Suspense } from "react";
+import Analytics from "@/components/Analytics";
 import "./globals.css";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
-
-const gaId = process.env.NEXT_PUBLIC_GA_ID;
-
-const displayFont = Merriweather({
-  variable: "--font-display",
-  subsets: ["latin"],
-  weight: ["400", "700"],
-});
 
 const bodyFont = Inter({
   variable: "--font-body",
@@ -22,6 +15,7 @@ const handwrittenFont = Dancing_Script({
   variable: "--font-handwritten",
   subsets: ["latin"],
   weight: ["500", "700"],
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -54,25 +48,12 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${displayFont.variable} ${bodyFont.variable} ${handwrittenFont.variable} h-full antialiased`}
+      className={`${bodyFont.variable} ${handwrittenFont.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-[var(--background)] text-[var(--foreground)]">
-        {gaId ? (
-          <>
-            <Script
-              src={`https://www.googletagmanager.com/gtag/js?id=${gaId}`}
-              strategy="afterInteractive"
-            />
-            <Script id="google-analytics" strategy="afterInteractive">
-              {`
-                window.dataLayer = window.dataLayer || [];
-                function gtag(){window.dataLayer.push(arguments);}
-                gtag('js', new Date());
-                gtag('config', ${JSON.stringify(gaId)});
-              `}
-            </Script>
-          </>
-        ) : null}
+        <Suspense fallback={null}>
+          <Analytics />
+        </Suspense>
         {/* Shared navigation for consistent branding across pages */}
         <SiteHeader />
         <div className="min-w-0 flex-1">{children}</div>

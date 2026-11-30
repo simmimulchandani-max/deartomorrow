@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getSupabaseClient } from '@/lib/supabaseClient';
+import { trackEvent } from '@/lib/analytics';
 import CapsuleDateEditor from '@/components/CapsuleDateEditor';
 
 type Capsule = {
@@ -63,6 +64,8 @@ export default function CapsuleOwnerView({
   const [errorMessage, setErrorMessage] = useState('');
   const [copied, setCopied] = useState(false);
 
+  const trackedView = useRef<string | null>(null);
+
   const fetchCapsule = useCallback(async (): Promise<OwnerPayload> => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) throw new Error('Please log in to open this capsule.');
@@ -84,6 +87,16 @@ export default function CapsuleOwnerView({
 
         if (isActive) {
           setPayload(data);
+          const view = mode + ':' + shareSlug;
+          if (trackedView.current !== view) {
+            trackedView.current = view;
+            trackEvent('capsule_viewed', {
+              creation_type: 'capsule', entry_point: mode === 'unlock' ? 'capsule_unlock' : 'capsule_status',
+            });
+            if (mode === 'unlock' && data.unlocked) {
+              trackEvent('capsule_unlock_viewed', { creation_type: 'capsule', entry_point: 'capsule_unlock' });
+            }
+          }
         }
       } catch (error) {
         if (isActive) {
@@ -101,10 +114,13 @@ export default function CapsuleOwnerView({
     return () => {
       isActive = false;
     };
-  }, [fetchCapsule]);
+  }, [fetchCapsule, mode, shareSlug]);
 
   async function copyShareLink() {
     if (!payload) return;
+    trackEvent('capsule_share_clicked', {
+      creation_type: 'capsule', entry_point: mode === 'unlock' ? 'capsule_unlock' : 'capsule_status',
+    });
     await navigator.clipboard.writeText(`${window.location.origin}${payload.sharePath}`);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);

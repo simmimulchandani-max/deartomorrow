@@ -45,7 +45,9 @@ export default function CreateCapsulePage() {
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    trackCapsuleStarted();
     setIsSubmitting(true);
+    let errorCategory: 'auth_required' | 'validation' | 'save' = 'auth_required';
     setErrorMessage('');
 
     try {
@@ -57,6 +59,7 @@ export default function CreateCapsulePage() {
         throw new Error('Please log in before creating a capsule.');
       }
 
+      errorCategory = 'save';
       const response = await fetch('/api/capsules', {
         method: 'POST',
         headers: {
@@ -78,6 +81,8 @@ export default function CreateCapsulePage() {
       const payload = await response.json();
 
       if (!response.ok) {
+        if (response.status === 400) errorCategory = 'validation';
+        if (response.status === 401 || response.status === 403) errorCategory = 'auth_required';
         throw new Error(payload?.error || 'Failed to create capsule.');
       }
 
@@ -94,6 +99,7 @@ export default function CreateCapsulePage() {
       setRecipientEmail('');
       setRecipientNote('');
     } catch (error) {
+      trackEvent('capsule_creation_failed', { creation_type: 'capsule', error_category: errorCategory });
       setErrorMessage(
         error instanceof Error ? error.message : 'Failed to create capsule.'
       );
@@ -104,6 +110,7 @@ export default function CreateCapsulePage() {
 
   async function copyShareLink() {
     if (!shareUrl) return;
+    trackEvent('capsule_share_clicked', { creation_type: 'capsule', entry_point: 'creation_confirmation' });
     await navigator.clipboard.writeText(shareUrl);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);

@@ -168,6 +168,7 @@ export default function CapsuleMemoryView({
 
   return (
     <MemoryPolaroid
+      analyticsEntryPoint="capsule_memory"
       memoryId={memory.id}
       title={memory.title}
       message={`${memory.message}\n\n- ${memory.contributorName}`}

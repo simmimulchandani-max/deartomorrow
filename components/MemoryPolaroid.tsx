@@ -1,9 +1,10 @@
 'use client';
 
 import Image from "next/image";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import confetti from "canvas-confetti";
 import { Caveat } from "next/font/google";
+import { trackEvent } from "@/lib/analytics";
 import { buildMemoryPath } from "@/lib/memoryPaths";
 import UnlockWaveBackground from "@/components/UnlockWaveBackground";
 import { getSupabaseClient } from "@/lib/supabaseClient";
@@ -23,6 +24,7 @@ type MemoryPolaroidProps = {
   mediaUrls: string[];
   sharePath?: string;
   showDeleteButton?: boolean;
+  analyticsEntryPoint?: "shared_memory" | "capsule_memory";
   onDelete?: () => void | Promise<void>;
 };
 
@@ -62,6 +64,7 @@ export default function MemoryPolaroid({
   mediaUrls,
   sharePath,
   showDeleteButton = true,
+  analyticsEntryPoint = "shared_memory",
   onDelete,
 }: MemoryPolaroidProps){
   const [activeIndex, setActiveIndex] = useState(0);
@@ -70,6 +73,13 @@ export default function MemoryPolaroid({
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [canDelete, setCanDelete] = useState(false);
+
+  const trackedMemory = useRef<string | null>(null);
+  useEffect(() => {
+    if (trackedMemory.current === memoryId) return;
+    trackedMemory.current = memoryId;
+    trackEvent("memory_viewed", { entry_point: analyticsEntryPoint });
+  }, [analyticsEntryPoint, memoryId]);
 
   const totalItems = mediaUrls.length;
   const hasMedia = totalItems > 0;

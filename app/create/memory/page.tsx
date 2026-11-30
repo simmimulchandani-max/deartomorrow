@@ -179,7 +179,10 @@ export default function CreateMemoryPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    trackMemoryStarted();
     setLoading(true);
+    let saved = false;
+    let errorCategory: 'auth_required' | 'validation' | 'upload' | 'save' = 'auth_required';
 
     try {
       const { getSupabaseClient } = await import('@/lib/supabaseClient');
@@ -195,6 +198,7 @@ export default function CreateMemoryPage() {
         throw new Error('Please log in before creating a memory.');
       }
 
+      errorCategory = 'validation';
       const memoryId = generateId();
       const selectedFiles = fileInputRef.current?.files ? Array.from(fileInputRef.current.files) : [];
       const payload = {
@@ -231,6 +235,7 @@ export default function CreateMemoryPage() {
         throw new Error(mediaValidationError);
       }
 
+      errorCategory = 'upload';
       let uploadedMediaUrls: string[] = [];
       const failedUploads: string[] = [];
       let storageSizeLimitMessage: string | null = null;
@@ -342,6 +347,7 @@ export default function CreateMemoryPage() {
         }
       }
 
+      errorCategory = 'save';
       const createResponse = await fetch('/api/shared-memories', {
         method: 'POST',
           headers: {
@@ -386,6 +392,8 @@ export default function CreateMemoryPage() {
       }
 
       if (!createResponse.ok) {
+        if (createResponse.status === 400) errorCategory = 'validation';
+        if (createResponse.status === 401 || createResponse.status === 403) errorCategory = 'auth_required';
         throw new Error(createPayload?.error ?? 'Failed to create memory');
       }
 
@@ -396,6 +404,13 @@ export default function CreateMemoryPage() {
           'Memory creation did not return a saved record. Please try again.'
         );
       }
+
+      saved = true;
+      trackEvent('memory_created', {
+        creation_type: 'memory',
+        has_media: uploadedMediaUrls.length > 0,
+        has_password: Boolean(payload.password),
+      });
 
       const existingMemories = window.localStorage.getItem(STORAGE_KEY);
       const parsedMemories = existingMemories ? JSON.parse(existingMemories) : [];
@@ -437,13 +452,9 @@ export default function CreateMemoryPage() {
           : null
       );
       setCreatedMemoryPath(buildMemoryPath(memoryId));
-      trackEvent('memory_created', {
-        creation_type: 'memory',
-        has_media: selectedFiles.length > 0,
-        has_password: Boolean(payload.password),
-      });
       setSubmitted(true);
     } catch (error) {
+      if (!saved) trackEvent('memory_creation_failed', { creation_type: 'memory', error_category: errorCategory });
       console.error('Create memory error:', error);
       const message =
         error instanceof Error ? error.message : 'Error creating memory';
@@ -508,6 +519,7 @@ export default function CreateMemoryPage() {
             <button
               type="button"
               onClick={() => {
+                hasTrackedStart.current = false;
                 setSubmitted(false);
                 setCreatedMemoryPath(null);
                 hasTrackedStart.current = false;

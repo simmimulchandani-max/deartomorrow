@@ -38,6 +38,15 @@ export default function CapsuleContributionPage({ params }: CapsulePageProps) {
   const [errorMessage, setErrorMessage] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const trackedCapsule = useRef<string | null>(null);
+  const hasTrackedStart = useRef(false);
+
+  function trackContributionStarted() {
+    if (hasTrackedStart.current) return;
+    hasTrackedStart.current = true;
+    trackEvent('capsule_contribution_started', { creation_type: 'capsule', entry_point: 'shared_capsule' });
+  }
+
   useEffect(() => {
     let isActive = true;
 
@@ -55,6 +64,11 @@ export default function CapsuleContributionPage({ params }: CapsulePageProps) {
 
         if (isActive) {
           setCapsule(payload.capsule);
+          if (trackedCapsule.current !== resolved.id) {
+            trackedCapsule.current = resolved.id;
+            hasTrackedStart.current = false;
+            trackEvent('capsule_viewed', { creation_type: 'capsule', entry_point: 'shared_capsule' });
+          }
         }
       } catch (error) {
         if (isActive) {
@@ -81,7 +95,9 @@ export default function CapsuleContributionPage({ params }: CapsulePageProps) {
 
     if (!capsule || !capsule.submissionsOpen) return;
 
+    trackContributionStarted();
     setIsSubmitting(true);
+    let errorCategory: 'validation' | 'upload' | 'save' = 'validation';
     setErrorMessage('');
 
     try {
@@ -106,6 +122,7 @@ export default function CapsuleContributionPage({ params }: CapsulePageProps) {
           throw new Error(mediaValidationError);
         }
 
+        errorCategory = 'upload';
         const uploadTargetResponse = await fetch(
           `/api/capsules/${shareSlug}/upload-targets`,
           {
@@ -179,6 +196,7 @@ export default function CapsuleContributionPage({ params }: CapsulePageProps) {
         uploadedMediaUrls = uploadResults;
       }
 
+      errorCategory = 'save';
       const response = await fetch(
         `/api/capsules/${shareSlug}/memories`,
         {
@@ -200,6 +218,7 @@ export default function CapsuleContributionPage({ params }: CapsulePageProps) {
       const payload = await response.json().catch(() => null);
 
       if (!response.ok) {
+        if (response.status === 400) errorCategory = 'validation';
         console.error('Capsule memory submission error:', payload);
         throw new Error(payload?.error || 'Failed to submit memory.');
       }
@@ -213,10 +232,12 @@ export default function CapsuleContributionPage({ params }: CapsulePageProps) {
 
       trackEvent('capsule_contribution_submitted', {
         creation_type: 'capsule',
-        has_media: selectedFiles.length > 0,
+        entry_point: 'shared_capsule',
+        has_media: uploadedMediaUrls.length > 0,
       });
       setSubmitted(true);
     } catch (error) {
+      trackEvent('capsule_contribution_failed', { creation_type: 'capsule', entry_point: 'shared_capsule', error_category: errorCategory });
       console.error('Capsule contribution submit error:', error);
       setErrorMessage(
         error instanceof Error ? error.message : 'Failed to submit memory.'
@@ -293,7 +314,10 @@ export default function CapsuleContributionPage({ params }: CapsulePageProps) {
 
             <button
               type="button"
-              onClick={() => setSubmitted(false)}
+              onClick={() => {
+                hasTrackedStart.current = false;
+                setSubmitted(false);
+              }}
               className="mt-6 inline-flex min-h-12 items-center justify-center rounded-full bg-[#f7c7b6] px-6 text-sm font-semibold text-[#4a3c31]"
             >
               Add Another Memory
@@ -301,6 +325,7 @@ export default function CapsuleContributionPage({ params }: CapsulePageProps) {
           </div>
         ) : (
           <form
+            onFocus={trackContributionStarted}
             onSubmit={handleSubmit}
             className="mt-10 rounded-[1.75rem] bg-gray-100 p-8"
           >

@@ -6,7 +6,6 @@ import type { User } from "@supabase/supabase-js";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { getSupabaseClient } from "@/lib/supabaseClient";
-import { trackEvent } from "@/lib/analytics";
 
 const FEEDBACK_RATINGS = ["🙂", "😐", "😡"] as const;
 
@@ -44,7 +43,6 @@ export default function SiteHeader() {
   const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
-  const hasTrackedLoginRef = useRef(false);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -99,14 +97,10 @@ export default function SiteHeader() {
     void loadUser();
 
     const { data: authListener } = supabase.auth.onAuthStateChange(
-      (event, session) => {
+      (_event, session) => {
         if (isActive) {
           setUser(session?.user ?? null);
           setIsUserMenuOpen(false);
-          if (event === "SIGNED_IN" && session?.user && !hasTrackedLoginRef.current) {
-            hasTrackedLoginRef.current = true;
-            trackEvent("login_completed", { login_method: "magic_link" });
-          }
         }
       }
     );
