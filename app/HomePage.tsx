@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Playfair_Display } from "next/font/google";
 import {
   FormEvent,
@@ -12,7 +13,8 @@ import {
   useState,
 } from "react";
 import { trackEvent } from "@/lib/analytics";
-import { getSupabaseClient } from "@/lib/supabaseClient";
+import { clearMagicLinkResult, getMagicLinkResult, getSupabaseClient } from "@/lib/supabaseClient";
+import { creationDestination, isEmailRateLimit, MAGIC_LINK_COOLDOWN_MS, type CreationType } from "@/lib/magicLink";
 
 const brandFont = Playfair_Display({
   subsets: ["latin"],
@@ -108,32 +110,73 @@ const polaroids = [
 ];
 
 export default function Home() {
+  const router = useRouter();
   const supabase = useMemo(() => getSupabaseClient(), []);
   const emailInputRef = useRef<HTMLInputElement>(null);
   const [email, setEmail] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [hasSentLink, setHasSentLink] = useState(false);
+  const requestInFlight = useRef(false);
+  const focusEmailAfterChange = useRef(false);
+  const [now, setNow] = useState(Date.now);
+  const [sentRequest, setSentRequest] = useState<{ email: string; creationType: CreationType } | null>(null);
+  const [preferCapsule, setPreferCapsule] = useState(false);
+  const [isResending, setIsResending] = useState(false);
+  const [wasResent, setWasResent] = useState(false);
+  const [linkError, setLinkError] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [hasSession, setHasSession] = useState(false);
   const [isCheckingSession, setIsCheckingSession] = useState(true);
   const [submittingType, setSubmittingType] = useState<
-    "memory" | "capsule" | null
+    CreationType | null
   >(null);
+
+  const isSubmitting = submittingType !== null;
+  const cooldownEmail = (sentRequest?.email ?? email).trim().toLowerCase();
+  const [cooldownUntil, setCooldownUntil] = useState<Record<string, number>>({});
+  const remainingSeconds = Math.max(0, Math.ceil(((cooldownUntil[cooldownEmail] ?? 0) - now) / 1000));
+  const cooldownActive = remainingSeconds > 0;
+
+  useEffect(() => {
+    if (!cooldownActive) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownActive]);
+
+  useEffect(() => {
+    if (!sentRequest && focusEmailAfterChange.current) {
+      focusEmailAfterChange.current = false;
+      emailInputRef.current?.focus();
+    }
+  }, [sentRequest]);
 
   useEffect(() => {
     let active = true;
 
-    void supabase.auth.getSession().then(({ data }) => {
+    void Promise.all([supabase.auth.getSession(), getMagicLinkResult()]).then(([{ data }, result]) => {
       if (!active) return;
       setHasSession(Boolean(data.session));
       setIsCheckingSession(false);
+      if (!result) return;
+
+      clearMagicLinkResult();
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("auth_return") === "1") {
+        for (const key of ["auth_return", "auth_error", "next"]) url.searchParams.delete(key);
+      }
+      url.hash = "";
+      window.history.replaceState(window.history.state, "", url);
+      if (result.error) {
+        setPreferCapsule(result.destination === "/create/capsule");
+        setLinkError(result.error === "expired"
+          ? "This sign-in link has expired or may already have been used. Request a fresh link below."
+          : "This sign-in link is invalid or has already been used. Request a fresh link below.");
+      } else if (result.destination) {
+        router.replace(result.destination);
+      }
     });
 
     const { data: listener } = supabase.auth.onAuthStateChange(
       (_event, session) => {
-        if (!active) return;
-        setHasSession(Boolean(session));
-        setIsCheckingSession(false);
+        if (active) setHasSession(Boolean(session));
       }
     );
 
@@ -141,56 +184,85 @@ export default function Home() {
       active = false;
       listener.subscription.unsubscribe();
     };
-  }, [supabase]);
+  }, [router, supabase]);
 
-  async function handleMagicLinkLogin(event: FormEvent<HTMLFormElement>) {
+  async function requestMagicLink(address: string, creationType: CreationType, isResend: boolean) {
+    const key = address.toLowerCase();
+    const currentTime = Date.now();
+    setNow(currentTime);
+    if (requestInFlight.current || (cooldownUntil[key] ?? 0) > currentTime) return;
+
+    requestInFlight.current = true;
+    setSubmittingType(creationType);
+    setIsResending(isResend);
+    setErrorMessage("");
+    setWasResent(false);
+
+    if (!isResend) {
+      trackEvent(creationType === "capsule" ? "homepage_create_capsule_clicked" : "homepage_create_memory_clicked", {
+        cta_location: "homepage_hero",
+        creation_type: creationType,
+      });
+      trackEvent("login_started", {
+        auth_method: "magic_link",
+        entry_point: "homepage_hero",
+        creation_type: creationType,
+      });
+    }
+
+    function startCooldown() {
+      const start = Date.now();
+      setNow(start);
+      setCooldownUntil((current) => ({ ...current, [key]: start + MAGIC_LINK_COOLDOWN_MS }));
+    }
+
+    try {
+      const callback = new URL("/auth/callback", window.location.origin);
+      callback.searchParams.set("next", creationDestination(creationType));
+      const { error } = await supabase.auth.signInWithOtp({
+        email: address,
+        options: { emailRedirectTo: callback.href },
+      });
+
+      if (error) throw error;
+      startCooldown();
+      setSentRequest({ email: address, creationType });
+      setWasResent(isResend);
+    } catch (error) {
+      if (isEmailRateLimit(error)) {
+        startCooldown();
+        setErrorMessage("Too many link requests. Wait a minute, then try again.");
+      } else {
+        setErrorMessage("We couldn't request a sign-in link. Check your email address and try again.");
+      }
+    } finally {
+      requestInFlight.current = false;
+      setSubmittingType(null);
+      setIsResending(false);
+    }
+  }
+
+  function handleMagicLinkLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const submitter = (event.nativeEvent as SubmitEvent)
-      .submitter as HTMLButtonElement | null;
-    const creationType =
-      submitter?.value === "capsule" ? "capsule" : "memory";
-    const destination =
-      creationType === "capsule" ? "/create/capsule" : "/create/memory";
+    const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+    const creationType = submitter?.value === "capsule" || (!submitter && preferCapsule) ? "capsule" : "memory";
+    const address = email.trim();
 
-    if (!email.trim()) {
+    if (!address) {
       setErrorMessage("Please enter your email address.");
       emailInputRef.current?.focus();
       return;
     }
 
-    trackEvent(creationType === "capsule" ? "homepage_create_capsule_clicked" : "homepage_create_memory_clicked", {
-      cta_location: "homepage_hero",
-      creation_type: creationType,
-    });
-    trackEvent("login_started", {
-      auth_method: "magic_link",
-      entry_point: "homepage_hero",
-      creation_type: creationType,
-    });
-    setIsSubmitting(true);
-    setSubmittingType(creationType);
+    void requestMagicLink(address, creationType, false);
+  }
+
+  function changeEmail() {
+    if (requestInFlight.current || !sentRequest) return;
+    setPreferCapsule(sentRequest.creationType === "capsule");
+    focusEmailAfterChange.current = true;
+    setSentRequest(null);
     setErrorMessage("");
-
-    try {
-      const { error } = await supabase.auth.signInWithOtp({
-        email: email.trim(),
-        options: {
-          emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(destination)}`,
-        },
-      });
-
-      if (error) throw error;
-      setHasSentLink(true);
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "We couldn't send the login link just now. Please try again."
-      );
-    } finally {
-      setIsSubmitting(false);
-      setSubmittingType(null);
-    }
   }
 
   function focusSignIn() {
@@ -229,18 +301,45 @@ export default function Home() {
                 >
                   Checking your session…
                 </div>
-              ) : hasSession ? (
+              ) : hasSession && !linkError && !sentRequest ? (
                 <CreationLinks location="homepage_hero_authenticated" />
-              ) : hasSentLink ? (
-                <div
-                  className="rounded-2xl border border-[#eadfce] bg-white px-5 py-5 text-center shadow-sm"
-                  role="status"
-                >
-                  <p className="font-semibold">Check your email — your secure link is on the way.</p>
-                  <p className="mt-1 text-sm text-[#6f6259]">You can safely close this page.</p>
+              ) : sentRequest ? (
+                <div className="rounded-2xl border border-[#eadfce] bg-white px-5 py-5 text-center shadow-sm">
+                  <p role="status" className="break-words font-semibold">
+                    {wasResent ? "New link requested for " : "Check your email at "}
+                    <span className="font-bold">{sentRequest.email}</span>.
+                  </p>
+                  <p className="mt-1 text-sm text-[#6f625d]">
+                    Click the link in the email to continue. Check your spam or junk folder if it doesn&apos;t arrive.
+                  </p>
+                  <p className="mt-1 text-sm text-[#6f625d]">
+                    If the link opens in another browser, continue there.
+                  </p>
+                  <div className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-2">
+                    <button
+                      type="button"
+                      disabled={isSubmitting || cooldownActive}
+                      onClick={() => void requestMagicLink(sentRequest.email, sentRequest.creationType, true)}
+                      className="min-h-11 text-sm font-semibold underline disabled:cursor-not-allowed disabled:opacity-65"
+                    >
+                      {isResending ? "Requesting link?" : "Resend email"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={changeEmail}
+                      className="min-h-11 text-sm font-semibold underline disabled:opacity-65"
+                    >
+                      Change email address
+                    </button>
+                  </div>
+                  {cooldownActive ? <p className="text-xs text-[#6f625d]">Resend available in {remainingSeconds}s.</p> : null}
+                  {isResending ? <p className="sr-only" role="status">Requesting a new link.</p> : null}
+                  {errorMessage ? <p className="mt-2 text-sm text-[#9b4d3a]" role="alert">{errorMessage}</p> : null}
                 </div>
               ) : (
-                <form onSubmit={handleMagicLinkLogin}>
+                <form onSubmit={handleMagicLinkLogin} aria-busy={isSubmitting}>
+                  {linkError ? <p className="mb-2 text-sm text-[#9b4d3a]" role="alert">{linkError}</p> : null}
                   <label htmlFor="homepage-email" className="sr-only">
                     Email address
                   </label>
@@ -261,7 +360,7 @@ export default function Home() {
                       type="submit"
                       name="creationType"
                       value="memory"
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || cooldownActive}
                       className="cta-button min-w-0 px-2 text-[0.72rem] tracking-normal disabled:cursor-not-allowed disabled:opacity-65 min-[375px]:text-xs sm:px-3 sm:text-sm"
                     >
                       {submittingType === "memory" ? "Sending…" : <><span className="sm:hidden">Memory&nbsp;→</span><span className="hidden sm:inline">Create a Memory&nbsp;→</span></>}
@@ -270,7 +369,7 @@ export default function Home() {
                       type="submit"
                       name="creationType"
                       value="capsule"
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || cooldownActive}
                       className="cta-button-secondary min-w-0 px-2 text-[0.72rem] tracking-normal disabled:cursor-not-allowed disabled:opacity-65 min-[375px]:text-xs sm:px-3 sm:text-sm"
                     >
                       {submittingType === "capsule" ? "Sending…" : <><span className="sm:hidden">Capsule&nbsp;→</span><span className="hidden sm:inline">Create a Capsule&nbsp;→</span></>}
@@ -279,6 +378,7 @@ export default function Home() {
                   <p id="sign-in-note" className="mt-2.5 text-center text-xs leading-5 text-[#75675d]">
                     We&apos;ll email you a secure sign-in link. No password needed.
                   </p>
+                  {cooldownActive ? <p className="mt-1 text-xs text-[#6f625d]">Try this address again in {remainingSeconds}s.</p> : null}
                   {errorMessage ? (
                     <p className="mt-2 text-center text-sm text-[#9b4d3a]" role="alert">
                       {errorMessage}

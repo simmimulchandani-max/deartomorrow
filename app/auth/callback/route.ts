@@ -1,35 +1,47 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import {
+  allowedCreationDestination,
+  magicLinkError,
+  type MagicLinkError,
+} from "@/lib/magicLink";
 
 export async function GET(request: Request) {
-  const { searchParams, origin } = new URL(request.url);
+  const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
-  const requestedDestination = searchParams.get("next");
-  const allowedDestinations = new Set(["/create/memory", "/create/capsule"]);
-  const destination =
-    requestedDestination && allowedDestinations.has(requestedDestination)
-      ? requestedDestination
-      : "/timeline";
+  const destination = allowedCreationDestination(searchParams.get("next"));
 
-  if (!code) {
-    return NextResponse.redirect(`${origin}/`);
+  function continueOnHome(error?: MagicLinkError) {
+    const query = new URLSearchParams({ auth_return: "1" });
+    if (destination) query.set("next", destination);
+    if (error) query.set("auth_error", error);
+
+    // The browser inherits the implicit session fragment across this redirect.
+    return redirectTo("/?" + query);
   }
+
+  if (searchParams.has("error") || searchParams.has("error_code") || searchParams.has("error_description")) {
+    return continueOnHome(magicLinkError(searchParams.get("error_code")));
+  }
+
+  if (!code) return continueOnHome();
 
   const supabase = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      auth: {
-        persistSession: false,
-      },
-    }
+    { auth: { persistSession: false } },
   );
 
   const { error } = await supabase.auth.exchangeCodeForSession(code);
+  if (error) return continueOnHome(magicLinkError(error.code ?? null));
 
-  if (error) {
-    return NextResponse.redirect(`${origin}/`);
-  }
+  return redirectTo(destination ?? "/timeline");
+}
 
-  return NextResponse.redirect(new URL(destination, origin));
+function redirectTo(path: string) {
+  // A relative Location keeps the browser on the same origin and storage scope.
+  return new NextResponse(null, {
+    status: 307,
+    headers: { Location: path, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" },
+  });
 }

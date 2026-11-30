@@ -8,6 +8,7 @@ import {
 } from "../lib/analyticsPrivacy.ts";
 import * as analyticsPrivacy from "../lib/analyticsPrivacy.ts";
 import { classifyMagicLink } from "../lib/analyticsAuth.ts";
+import * as magicLink from "../lib/magicLink.ts";
 
 const origin = "https://until-tomorrow.com";
 
@@ -127,10 +128,11 @@ test("only a successful magic-link initialization emits one completion across a 
       exports, URLSearchParams,
       process: { env: { NEXT_PUBLIC_SUPABASE_URL: "https://test.invalid", NEXT_PUBLIC_SUPABASE_ANON_KEY: "test" } },
       window: {
-        location: { hash },
+        location: { hash, search: "" },
         sessionStorage: { getItem: sessions.get.bind(sessions), setItem: sessions.set.bind(sessions) },
       },
       require(name) {
+        if (name === "./magicLink") return magicLink;
         if (name === "./analyticsAuth") return { classifyMagicLink };
         if (name === "./analytics") return { analyticsEnabled: () => true, trackEvent: (event) => events.push(event) };
         return {
@@ -158,4 +160,23 @@ test("only a successful magic-link initialization emits one completion across a 
   user.last_sign_in_at = "2026-01-03T12:00:00Z";
   await load(login);
   assert.deepEqual(events, ["login_completed", "login_completed"]);
+});
+
+test("magic-link return accepts only existing creation paths and maps errors to safe categories", () => {
+  for (const path of ["/create/memory", "/create/capsule"]) {
+    const query = new URLSearchParams({ auth_return: "1", next: path });
+    const result = magicLink.readMagicLinkReturn(query.toString(), "#type=signup&access_token=test");
+    assert.equal(result.destination, path);
+    assert.equal(result.error, null);
+  }
+  for (const next of ["https://other.test", "//other.test", "/create/memory?private=1", "/timeline"]) {
+    const query = new URLSearchParams({ auth_return: "1", next });
+    assert.equal(magicLink.readMagicLinkReturn(query.toString(), "").destination, null);
+  }
+  assert.equal(magicLink.readMagicLinkReturn("?next=/create/memory", ""), null);
+  assert.equal(magicLink.readMagicLinkReturn("?auth_return=1", "#error_code=otp_expired").error, "expired");
+  assert.equal(magicLink.readMagicLinkReturn("?auth_return=1&auth_error=invalid", "#error_description=private").error, "invalid");
+  assert.equal(magicLink.isEmailRateLimit({ status: 429 }), true);
+  assert.equal(magicLink.isEmailRateLimit({ code: "over_email_send_rate_limit" }), true);
+  assert.equal(magicLink.isEmailRateLimit({ code: "validation_failed" }), false);
 });
